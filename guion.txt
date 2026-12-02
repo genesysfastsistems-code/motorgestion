@@ -1,0 +1,9 @@
+s1|MotorGestión. El sistema completo para administrar tu playa de autos, desde cualquier lugar.
+s2|Al ingresar, el panel de inicio te muestra lo importante del día: los autos en stock, las ventas del mes, los cobros y las cuotas que están por vencer.
+s3|En Stock cargás cada vehículo con su ficha técnica y todos sus costos: compra, despacho, flete, taller y escribanía. El sistema calcula el costo total y tu margen de ganancia.
+s4|Vendé al contado o a crédito. Definí la entrega inicial, las cuotas, el interés y los refuerzos con fecha. El plan de pagos se arma solo, en guaraníes o en dólares.
+s5|En Cobranza ves cada cliente con sus cuotas. La mora se calcula automáticamente, registrás pagos parciales o totales, y enviás el recibo por WhatsApp en un toque.
+s6|La caja registra cada ingreso y egreso, y los reportes te muestran ventas, ganancias y las comisiones de tus vendedores.
+s7|Seguí los trámites de escribanía de cada auto, y generá contratos, pagarés y recibos en PDF con el logo de tu empresa.
+s8|Creá usuarios para tu equipo, con permisos por módulo. Tus datos están seguros en la nube, y podés usar el sistema en la computadora o en el celular.
+s9|MotorGestión. Tu playa de autos, bajo control. Ingresá a motorgestion punto kevanix punto com.

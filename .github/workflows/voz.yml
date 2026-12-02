@@ -1,0 +1,48 @@
+name: Generar voz del video
+on:
+  push:
+    branches: [video-voz]
+permissions:
+  contents: write
+jobs:
+  voz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar Piper y voces
+        run: |
+          pip install piper-tts==1.2.0
+          B=https://huggingface.co/rhasspy/piper-voices/resolve/main/es
+          mkdir voces
+          for v in es_AR/daniela/high/es_AR-daniela-high es_MX/claude/high/es_MX-claude-high es_ES/davefx/medium/es_ES-davefx-medium; do
+            n=$(basename $v)
+            curl -sSfL "$B/$v.onnx" -o voces/$n.onnx
+            curl -sSfL "$B/$v.onnx.json" -o voces/$n.onnx.json
+          done
+          ls -la voces
+      - name: Sintetizar
+        run: |
+          mkdir -p out
+          for voz in es_AR-daniela-high es_MX-claude-high es_ES-davefx-medium; do
+            mkdir -p out/$voz
+            while IFS='|' read -r id texto; do
+              [ -z "$id" ] && continue
+              echo "$texto" | piper --model voces/$voz.onnx --output_file out/$voz/$id.wav --length_scale 1.02 --sentence_silence 0.3
+            done < guion.txt
+          done
+          ls -R out
+      - name: Guardar en la rama video-voz-out
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          cp -r out /tmp/out
+          git checkout --orphan video-voz-out
+          git rm -rf --cached . -q
+          rm -rf .github guion.txt voces out
+          cp -r /tmp/out ./voz
+          git add voz
+          git commit -q -m "Voz generada"
+          git push -f origin video-voz-out
