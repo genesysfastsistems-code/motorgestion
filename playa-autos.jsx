@@ -234,7 +234,7 @@ const margenPct = (v) => { const c = costoTotal(v); return c ? (margen(v) / c) *
 
 // Plan de pagos (sistema francés). "refuerzos": pagos extra [{ fecha, monto }] que descuentan del capital
 // su valor presente a la misma tasa; el resto se reparte en cuotas iguales.
-function generarPlan(monto, entrega, nCuotas, tasaAnual, fechaBase, refuerzos) {
+function generarPlan(monto, entrega, nCuotas, tasaAnual, fechaBase, refuerzos, cuotaFija) {
   const capital = Math.max(0, monto - entrega);
   const i = (tasaAnual / 100) / 12;
   const d = fechaBase || today();
@@ -243,13 +243,14 @@ function generarPlan(monto, entrega, nCuotas, tasaAnual, fechaBase, refuerzos) {
   const pvRefs = refs.reduce((a, r) => a + (i === 0 ? r.monto : r.monto / Math.pow(1 + i, meses(r.fecha))), 0);
   const capCuotas = Math.max(0, capital - pvRefs);
   const n = Math.max(1, +nCuotas || 1);
-  const cuota = i === 0 ? capCuotas / n : (capCuotas * i) / (1 - Math.pow(1 + i, -n));
+  const cuota = +cuotaFija > 0 ? +cuotaFija : i === 0 ? capCuotas / n : (capCuotas * i) / (1 - Math.pow(1 + i, -n));
   const items = [];
   for (let k = 1; k <= n; k++) items.push({ venc: fechaISO(sumarMeses(d, k)), monto: Math.round(cuota), pagado: false, fechaPago: null, moraPagada: 0, diasAtrasoPago: 0 });
   refs.forEach((r) => items.push({ venc: r.fecha, monto: r.monto, refuerzo: true, pagado: false, fechaPago: null, moraPagada: 0, diasAtrasoPago: 0 }));
   items.sort((a, b) => a.venc.localeCompare(b.venc) || (a.refuerzo ? 1 : 0) - (b.refuerzo ? 1 : 0));
   const plan = items.map((c, k) => ({ n: k + 1, ...c }));
-  return { capital, cuota: Math.round(cuota), plan, totalRefuerzos: refs.reduce((a, r) => a + r.monto, 0), excede: pvRefs > capital + 1 };
+  const totalRefuerzos = refs.reduce((a, r) => a + r.monto, 0);
+  return { capital, cuota: Math.round(cuota), plan, totalRefuerzos, excede: pvRefs > capital + 1, noCubre: +cuotaFija > 0 && Math.round(cuota) * n + totalRefuerzos < capital };
 }
 // "Cuota 3/12" o "Refuerzo 1/2" (los refuerzos se numeran aparte)
 function etiquetaCuota(c, plan) {
@@ -1260,7 +1261,7 @@ function ClienteDetalle({ cli, db, cfg, setDb, volver }) {
             <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 10 }}>
               <Btn small kind="ghost" onClick={() => pagarePDF(cli, v, vh, cfg)}>Pagaré</Btn>
               {v.plan.some((c) => !c.pagado) && <Btn small kind="ghost" onClick={() => setRefin(v)} style={{ color: C.warn, borderColor: C.warn }}>Refinanciar</Btn>}
-              <span style={{ fontSize: 12, color: C.dim }}>Venta {v.fecha} · {v.plan.filter((c) => !c.refuerzo).length} cuotas{v.plan.some((c) => c.refuerzo) ? ` + ${v.plan.filter((c) => c.refuerzo).length} refuerzo(s)` : ""} · {v.tasa}% anual{(v.refinanciaciones || []).length ? " · refinanciada" : ""}</span>
+              <span style={{ fontSize: 12, color: C.dim }}>Venta {v.fecha} · {v.plan.filter((c) => !c.refuerzo).length} cuotas{v.plan.some((c) => c.refuerzo) ? ` + ${v.plan.filter((c) => c.refuerzo).length} refuerzo(s)` : ""} · {v.cuotaManual ? "cuota fija" : `${v.tasa}% anual`}{(v.refinanciaciones || []).length ? " · refinanciada" : ""}</span>
             </div>
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 10, padding: 12 }}>
@@ -1299,7 +1300,7 @@ function ClienteDetalle({ cli, db, cfg, setDb, volver }) {
 function Ventas({ db, cfg, setDb, tid, vendedor, vehParaVenta, setVehParaVenta, setVeh }) {
   const disponibles = db.vehiculos.filter((v) => v.estado !== "Vendido");
   const [tipo, setTipo] = useState("credito");
-  const [f, setF] = useState({ clienteId: "", vehiculoId: vehParaVenta || "", moneda: cfg.moneda, entrega: "", nCuotas: 12, tasa: 0, fecha: today() });
+  const [f, setF] = useState({ clienteId: "", vehiculoId: vehParaVenta || "", moneda: cfg.moneda, entrega: "", nCuotas: 12, tasa: 0, cuotaManual: "", fecha: today() });
   const [refuerzos, setRefuerzos] = useState([]); // [{ fecha, monto }]
   const setRef = (k, campo, valor) => setRefuerzos((rs) => rs.map((r, x) => x === k ? { ...r, [campo]: valor } : r));
   const [precio, setPrecio] = useState("");
@@ -1314,25 +1315,26 @@ function Ventas({ db, cfg, setDb, tid, vendedor, vehParaVenta, setVehParaVenta, 
   const veh = db.vehiculos.find((v) => v.id === f.vehiculoId);
   const precioBase = veh ? (f.moneda === "USD" ? (veh.precioVenta || 0) / cfg.cotizacion : veh.precioVenta || 0) : 0;
   const precioFinal = precio === "" ? precioBase : +precio;
-  const prev = veh && tipo === "credito" ? generarPlan(precioFinal, +f.entrega || 0, +f.nCuotas, +f.tasa, f.fecha, refuerzos) : null;
+  const prev = veh && tipo === "credito" ? generarPlan(precioFinal, +f.entrega || 0, +f.nCuotas, 0, f.fecha, refuerzos, +f.cuotaManual) : null;
   const mkPermuta = () => {
     if (!permutaOn || !(+pf.valor)) return { veh: null, valorGs: 0 };
     const nv = { id: uid(), tenantId: tid, marca: pf.marca, modelo: pf.modelo, anio: pf.anio, chapa: pf.chapa, color: pf.color, vin: "", km: "", combustible: "Nafta", condicion: "Bueno", procedencia: "Recibido en permuta", fechaIngreso: today(), estado: "Disponible", precioCompra: +pf.valor, precioVenta: +pf.valor, gastos: {}, gastosExtra: [], fotosExt: [], fotosInt: [], nota: "Recibido en permuta" };
     return { veh: nv, valorGs: +pf.valor };
   };
-  const limpiar = () => { setF({ clienteId: "", vehiculoId: "", moneda: cfg.moneda, entrega: "", nCuotas: 12, tasa: 0, fecha: today() }); setRefuerzos([]); setPrecio(""); setPermutaOn(false); setPf({ marca: "", modelo: "", anio: "", chapa: "", color: "", valor: "" }); setGaranteOn(false); setGf({ nombre: "", ci: "", tel: "", direccion: "" }); };
+  const limpiar = () => { setF({ clienteId: "", vehiculoId: "", moneda: cfg.moneda, entrega: "", nCuotas: 12, tasa: 0, cuotaManual: "", fecha: today() }); setRefuerzos([]); setPrecio(""); setPermutaOn(false); setPf({ marca: "", modelo: "", anio: "", chapa: "", color: "", valor: "" }); setGaranteOn(false); setGf({ nombre: "", ci: "", tel: "", direccion: "" }); };
   const confirmarCredito = () => {
     if (!f.clienteId) return alert("Elegí un cliente"); if (!veh) return alert("Elegí un vehículo");
     const malos = refuerzos.filter((x) => x.fecha || x.monto).filter((x) => !x.fecha || !(+x.monto > 0) || x.fecha <= f.fecha);
     if (malos.length) return alert("Revisá los refuerzos: cada uno necesita monto y una fecha posterior a la fecha base.");
     const { veh: pv, valorGs } = mkPermuta();
     const permutaMon = f.moneda === "USD" ? valorGs / cfg.cotizacion : valorGs;
-    const r = generarPlan(precioFinal, (+f.entrega || 0) + permutaMon, +f.nCuotas, +f.tasa, f.fecha, refuerzos);
+    const r = generarPlan(precioFinal, (+f.entrega || 0) + permutaMon, +f.nCuotas, 0, f.fecha, refuerzos, +f.cuotaManual);
+    if (r.noCubre) return alert("Las cuotas más los refuerzos no cubren el saldo a financiar. Subí el monto de la cuota o la cantidad de cuotas.");
     if (r.excede) return alert("Los refuerzos superan el saldo a financiar. Bajá los montos o la cantidad de refuerzos.");
     const id = uid();
     setDb((s) => ({
       ...s,
-      ventas: [{ id, tenantId: tid, tipo: "credito", vendedor, clienteId: f.clienteId, vehiculoId: f.vehiculoId, fecha: f.fecha, moneda: f.moneda, precio: precioFinal, entrega: +f.entrega || 0, nCuotas: +f.nCuotas, tasa: +f.tasa, permuta: pv ? { vehiculoId: pv.id, valorGs, desc: `${pf.marca} ${pf.modelo} ${pf.anio}` } : null, garante: garanteOn && gf.nombre ? { ...gf } : null, ...r }, ...s.ventas],
+      ventas: [{ id, tenantId: tid, tipo: "credito", vendedor, clienteId: f.clienteId, vehiculoId: f.vehiculoId, fecha: f.fecha, moneda: f.moneda, precio: precioFinal, entrega: +f.entrega || 0, nCuotas: +f.nCuotas, tasa: 0, cuotaManual: +f.cuotaManual > 0, permuta: pv ? { vehiculoId: pv.id, valorGs, desc: `${pf.marca} ${pf.modelo} ${pf.anio}` } : null, garante: garanteOn && gf.nombre ? { ...gf } : null, ...r }, ...s.ventas],
       vehiculos: (pv ? [pv, ...s.vehiculos] : s.vehiculos).map((v) => v.id === f.vehiculoId ? { ...v, estado: "Vendido", clienteId: f.clienteId } : v),
     }));
     limpiar();
@@ -1397,13 +1399,13 @@ function Ventas({ db, cfg, setDb, tid, vendedor, vehParaVenta, setVehParaVenta, 
               <Field label={`Precio venta (${f.moneda})`}><input type="number" style={inp} value={precio} placeholder={veh ? Math.round(precioBase).toString() : ""} onChange={(e) => setPrecio(e.target.value)} /></Field>
               <Field label={`Entrega inicial (${f.moneda})`}><input type="number" style={inp} value={f.entrega} onChange={(e) => set("entrega", e.target.value)} /></Field>
               <Field label="N° de cuotas"><input type="number" style={inp} value={f.nCuotas} onChange={(e) => set("nCuotas", e.target.value)} /></Field>
-              <Field label="Interés anual %"><input type="number" style={inp} value={f.tasa} onChange={(e) => set("tasa", e.target.value)} /></Field>
+              <Field label={`Monto de cuota (${f.moneda === "USD" ? "US$" : "Gs"})`}><input type="number" min="0" style={inp} value={f.cuotaManual} placeholder={prev && !(+f.cuotaManual > 0) ? `Sin interés: ${Math.round(prev.cuota)}` : "Escribí el monto de cada cuota"} onChange={(e) => set("cuotaManual", e.target.value)} /></Field>
               <Field label="Fecha 1ª cuota (base)"><input type="date" style={inp} value={f.fecha} onChange={(e) => set("fecha", e.target.value)} /></Field>
             </div>
             <div style={{ ...box, background: C.panel2, padding: 12, marginTop: 12 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                 <b style={{ fontSize: 13.5 }}>Refuerzos</b>
-                <span style={{ fontSize: 12, color: C.dim, flex: 1 }}>Pagos extra en fechas puntuales (aguinaldo, cosecha…). Bajan el valor de la cuota.</span>
+                <span style={{ fontSize: 12, color: C.dim, flex: 1 }}>Pagos extra en fechas puntuales (aguinaldo, cosecha…). {+f.cuotaManual > 0 ? "Se suman a las cuotas." : "Bajan el valor de la cuota."}</span>
                 <Btn small onClick={() => setRefuerzos((rs) => [...rs, { fecha: rs.length ? fechaISO(sumarMeses(rs[rs.length - 1].fecha || f.fecha, 6)) : fechaISO(sumarMeses(f.fecha, 6)), monto: "" }])}>+ Agregar refuerzo</Btn>
               </div>
               {refuerzos.map((r, k) => (
@@ -1415,7 +1417,7 @@ function Ventas({ db, cfg, setDb, tid, vendedor, vehParaVenta, setVehParaVenta, 
                 </div>
               ))}
             </div>
-            {prev && <div style={{ ...box, background: C.panel2, padding: 12, marginTop: 12, display: "flex", gap: 24, flexWrap: "wrap" }}><span style={{ color: C.dim }}>Capital: <b style={{ color: C.txt }}>{money(prev.capital, f.moneda)}</b></span><span style={{ color: C.dim }}>Cuota: <b style={{ color: C.ok }}>{money(prev.cuota, f.moneda)}</b></span>{prev.totalRefuerzos > 0 && <span style={{ color: C.dim }}>Refuerzos: <b style={{ color: C.txt }}>{money(prev.totalRefuerzos, f.moneda)}</b></span>}<span style={{ color: C.dim }}>Total: <b style={{ color: C.txt }}>{money(prev.plan.reduce((a, c) => a + c.monto, 0) + (+f.entrega || 0), f.moneda)}</b></span>{prev.excede && <span style={{ color: C.bad, fontWeight: 600 }}>Los refuerzos superan el saldo a financiar</span>}</div>}
+            {prev && <div style={{ ...box, background: C.panel2, padding: 12, marginTop: 12, display: "flex", gap: 24, flexWrap: "wrap" }}><span style={{ color: C.dim }}>Capital: <b style={{ color: C.txt }}>{money(prev.capital, f.moneda)}</b></span><span style={{ color: C.dim }}>Cuota: <b style={{ color: C.ok }}>{money(prev.cuota, f.moneda)}</b></span>{prev.totalRefuerzos > 0 && <span style={{ color: C.dim }}>Refuerzos: <b style={{ color: C.txt }}>{money(prev.totalRefuerzos, f.moneda)}</b></span>}<span style={{ color: C.dim }}>Total: <b style={{ color: C.txt }}>{money(prev.plan.reduce((a, c) => a + c.monto, 0) + (+f.entrega || 0), f.moneda)}</b></span>{prev.plan.reduce((a, c) => a + c.monto, 0) - prev.capital > 0 && <span style={{ color: C.dim }}>Recargo: <b style={{ color: C.warn }}>{money(prev.plan.reduce((a, c) => a + c.monto, 0) - prev.capital, f.moneda)}</b></span>}{prev.excede && <span style={{ color: C.bad, fontWeight: 600 }}>Los refuerzos superan el saldo a financiar</span>}{prev.noCubre && <span style={{ color: C.bad, fontWeight: 600 }}>Las cuotas + refuerzos no cubren el saldo</span>}</div>}
             {prev && prev.plan.length > 0 && (() => {
               const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
               const total = prev.plan.reduce((a, c) => a + c.monto, 0);
@@ -1935,7 +1937,7 @@ function contratoPDF(cli, venta, veh, cfg) {
   <h1>CONTRATO DE COMPRAVENTA DE VEHÍCULO CON FINANCIACIÓN</h1><div class="sub">${emp.ciudad || "Ciudad del Este"}, ${fecha}</div>
   <p>Entre <b>${emp.nombre || "LA VENDEDORA"}</b> (“LA VENDEDORA”), con domicilio en ${emp.dir || "—"}, y el/la Sr./Sra. <b>${cli.nombre}</b>, C.I./RUC N° <b>${cli.ci || "—"}</b>, domiciliado/a en ${cli.direccion || "—"} ${cli.ciudad || ""} (“EL COMPRADOR”)${venta.garante ? `, y el/la Sr./Sra. <b>${venta.garante.nombre}</b>, C.I./RUC N° <b>${venta.garante.ci || "—"}</b> (“EL GARANTE”)` : ""}, se conviene:</p>
   <h2>PRIMERA — Objeto</h2><table><tr><th>Marca</th><td>${veh.marca || "—"}</td><th>Modelo</th><td>${veh.modelo || "—"}</td></tr><tr><th>Año</th><td>${veh.anio || "—"}</td><th>Color</th><td>${veh.color || "—"}</td></tr><tr><th>Chapa</th><td>${veh.chapa || "—"}</td><th>Chasis/VIN</th><td>${veh.vin || "—"}</td></tr></table>
-  <h2>SEGUNDA — Precio y forma de pago</h2><p>Precio total: <b>${mon(venta.precio)}</b>. Forma de pago:</p><ul><li>Entrega inicial: <b>${mon(venta.entrega)}</b></li>${venta.permuta ? `<li>Recibe en permuta: <b>${venta.permuta.desc}</b> valuado en <b>Gs ${nf.format(Math.round(venta.permuta.valorGs))}</b>.</li>` : ""}<li>Saldo financiado: <b>${mon(venta.capital)}</b> en <b>${cuotasV.length} cuotas</b> mensuales de <b>${mon(venta.cuota)}</b>${refsV.length ? ` y <b>${refsV.length} refuerzo${refsV.length > 1 ? "s" : ""}</b> (${refsV.map((c) => `${mon(c.monto)} el ${c.venc}`).join("; ")})` : ""}, interés anual ${venta.tasa}%.</li><li>Total financiado: <b>${mon(totalFin)}</b>.</li></ul>
+  <h2>SEGUNDA — Precio y forma de pago</h2><p>Precio total: <b>${mon(venta.precio)}</b>. Forma de pago:</p><ul><li>Entrega inicial: <b>${mon(venta.entrega)}</b></li>${venta.permuta ? `<li>Recibe en permuta: <b>${venta.permuta.desc}</b> valuado en <b>Gs ${nf.format(Math.round(venta.permuta.valorGs))}</b>.</li>` : ""}<li>Saldo financiado: <b>${mon(venta.capital)}</b> en <b>${cuotasV.length} cuotas</b> mensuales de <b>${mon(venta.cuota)}</b>${refsV.length ? ` y <b>${refsV.length} refuerzo${refsV.length > 1 ? "s" : ""}</b> (${refsV.map((c) => `${mon(c.monto)} el ${c.venc}`).join("; ")})` : ""}${venta.cuotaManual ? "" : `, interés anual ${venta.tasa}%`}.</li><li>Total financiado: <b>${mon(totalFin)}</b>.</li></ul>
   <h2>TERCERA — Plan de cuotas</h2><table><thead><tr><th>N°</th><th>Vencimiento</th><th style="text-align:right">Importe</th></tr></thead><tbody>${filas}</tbody></table>
   <h2>CUARTA — Mora</h2><p>El atraso genera interés moratorio del <b>${cfg.tasaMora}% mensual</b> por día de atraso, sin perjuicio de acciones legales.</p>
   <h2>QUINTA — Reserva de dominio</h2><p>LA VENDEDORA conserva la titularidad y/o prenda hasta la cancelación total del saldo.</p>
