@@ -1454,6 +1454,32 @@ function Ventas({ db, cfg, setDb, tid, vendedor, vehParaVenta, setVehParaVenta, 
               ))}
             </div>
             {prev && <div style={{ ...box, background: C.panel2, padding: 12, marginTop: 12, display: "flex", gap: 24, flexWrap: "wrap" }}><span style={{ color: C.dim }}>Capital: <b style={{ color: C.txt }}>{money(prev.capital, f.moneda)}</b></span><span style={{ color: C.dim }}>Cuota: <b style={{ color: C.ok }}>{money(prev.cuota, f.moneda)}</b></span>{prev.totalRefuerzos > 0 && <span style={{ color: C.dim }}>Refuerzos: <b style={{ color: C.txt }}>{money(prev.totalRefuerzos, f.moneda)}</b></span>}<span style={{ color: C.dim }}>Total: <b style={{ color: C.txt }}>{money(prev.plan.reduce((a, c) => a + c.monto, 0) + (+f.entrega || 0), f.moneda)}</b></span>{prev.excede && <span style={{ color: C.bad, fontWeight: 600 }}>Los refuerzos superan el saldo a financiar</span>}</div>}
+            {prev && prev.plan.length > 0 && (() => {
+              const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+              const total = prev.plan.reduce((a, c) => a + c.monto, 0);
+              let resta = total;
+              const th = { textAlign: "left", padding: "8px 10px", color: C.dim, fontWeight: 600, fontSize: 12, borderBottom: `1px solid ${C.border}`, position: "sticky", top: 0, background: C.panel2 };
+              const tdS = { padding: "7px 10px", borderBottom: `1px solid ${C.border}`, fontSize: 13 };
+              return (
+                <div style={{ ...box, background: C.panel2, padding: 0, marginTop: 12, overflow: "hidden" }}>
+                  <div style={{ padding: "10px 12px", display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}><b>Simulación del plan de pagos</b><span style={{ color: C.dim, fontSize: 12 }}>{prev.plan.filter((c) => !c.refuerzo).length} cuotas{prev.totalRefuerzos > 0 ? ` + ${prev.plan.filter((c) => c.refuerzo).length} refuerzo(s)` : ""} · del {prev.plan[0].venc.split("-").reverse().join("/")} al {prev.plan[prev.plan.length - 1].venc.split("-").reverse().join("/")}</span></div>
+                  <div style={{ maxHeight: 320, overflowY: "auto" }}>
+                    <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                      <thead><tr><th style={th}>N°</th><th style={th}>Concepto</th><th style={th}>Mes</th><th style={th}>Vencimiento</th><th style={{ ...th, textAlign: "right" }}>Monto</th><th style={{ ...th, textAlign: "right" }}>Saldo</th></tr></thead>
+                      <tbody>{prev.plan.map((c) => { resta -= c.monto; const [y, mo, dd] = c.venc.split("-"); return (
+                        <tr key={c.n} style={c.refuerzo ? { background: "rgba(245,158,11,.08)" } : null}>
+                          <td style={{ ...tdS, color: C.dim }}>{c.n}</td>
+                          <td style={{ ...tdS, color: c.refuerzo ? C.warn : C.txt, fontWeight: c.refuerzo ? 600 : 400 }}>{etiquetaCuota(c, prev.plan)}</td>
+                          <td style={{ ...tdS, textTransform: "capitalize" }}>{MESES[+mo - 1]} {y}</td>
+                          <td style={tdS}>{dd}/{mo}/{y}</td>
+                          <td style={{ ...tdS, textAlign: "right", fontWeight: 600 }}>{money(c.monto, f.moneda)}</td>
+                          <td style={{ ...tdS, textAlign: "right", color: C.dim }}>{money(Math.max(0, resta), f.moneda)}</td>
+                        </tr>); })}</tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
             <div style={{ marginTop: 12 }}>
               <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: C.txt }}><input type="checkbox" checked={garanteOn} onChange={(e) => setGaranteOn(e.target.checked)} />Agregar garante / codeudor</label>
               {garanteOn && (
