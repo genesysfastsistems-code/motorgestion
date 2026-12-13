@@ -1268,16 +1268,16 @@ function ClienteDetalle({ cli, db, cfg, setDb, volver }) {
     const capital = pend.reduce((a, c) => a + c.monto, 0);
     const mora = pend.filter((c) => c.venc < today()).reduce((a, c) => a + calcMora(c, cfg.tasaMora).monto, 0);
     const saldo = capital + mora; const entrega = +datos.entrega || 0;
-    const r = generarPlan(saldo, entrega, +datos.nCuotas, +datos.tasa, datos.fecha);
+    const r = generarPlan(saldo, entrega, +datos.nCuotas, 0, datos.fecha, null, +datos.cuotaManual);
     const startN = pagadas.reduce((mx, c) => Math.max(mx, c.n), 0);
     const nuevas = r.plan.map((c, i) => ({ ...c, n: startN + i + 1 }));
     const totalGs = toGs(entrega, venta.moneda, cfg);
     setDb((s) => ({
       ...s,
-      ventas: s.ventas.map((v) => v.id !== ventaId ? v : { ...v, plan: [...pagadas, ...nuevas], cuota: r.cuota, capital: r.capital, tasa: +datos.tasa, refinanciaciones: [...(v.refinanciaciones || []), { fecha: datos.fecha, saldo, entrega, nCuotas: +datos.nCuotas, tasa: +datos.tasa }] }),
+      ventas: s.ventas.map((v) => v.id !== ventaId ? v : { ...v, plan: [...pagadas, ...nuevas], cuota: r.cuota, capital: r.capital, tasa: 0, cuotaManual: +datos.cuotaManual > 0, refinanciaciones: [...(v.refinanciaciones || []), { fecha: datos.fecha, saldo, entrega, nCuotas: +datos.nCuotas, cuota: r.cuota }] }),
       caja: entrega > 0 ? [{ id: uid(), tenantId: venta.tenantId, fecha: datos.fecha, tipo: "ingreso", concepto: `Abono refinanciación — ${cli.nombre} (${vh.marca || ""} ${vh.modelo || ""})`, monto: Math.round(totalGs), moneda: "Gs", ref: `refin:${ventaId}:${uid()}`, auto: true }, ...(s.caja || [])] : (s.caja || []),
     }));
-    refinPDF(cli, vh, { saldo, entrega, base: r.capital, nCuotas: +datos.nCuotas, cuota: r.cuota, tasa: +datos.tasa, fecha: datos.fecha, moneda: venta.moneda }, cfg);
+    refinPDF(cli, vh, { saldo, entrega, base: r.capital, nCuotas: +datos.nCuotas, cuota: r.cuota, fecha: datos.fecha, moneda: venta.moneda }, cfg);
     setRefin(null);
   };
   const deudaGs = ventas.reduce((a, v) => a + toGs(deudaVenta(v, cfg.tasaMora, cfg.cotizacion).total, v.moneda, cfg), 0);
@@ -1299,7 +1299,7 @@ function ClienteDetalle({ cli, db, cfg, setDb, volver }) {
             <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 10 }}>
               <Btn small kind="ghost" onClick={() => pagarePDF(cli, v, vh, cfg)}>Pagaré</Btn>
               {v.plan.some((c) => !c.pagado) && <Btn small kind="ghost" onClick={() => setRefin(v)} style={{ color: C.warn, borderColor: C.warn }}>Refinanciar</Btn>}
-              <span style={{ fontSize: 12, color: C.dim }}>Venta {v.fecha} · {v.plan.filter((c) => !c.refuerzo).length} cuotas{v.plan.some((c) => c.refuerzo) ? ` + ${v.plan.filter((c) => c.refuerzo).length} refuerzo(s)` : ""} · {v.cuotaManual ? "cuota fija" : `${v.tasa}% anual`}{(v.refinanciaciones || []).length ? " · refinanciada" : ""}</span>
+              <span style={{ fontSize: 12, color: C.dim }}>Venta {v.fecha} · {v.plan.filter((c) => !c.refuerzo).length} cuotas{v.plan.some((c) => c.refuerzo) ? ` + ${v.plan.filter((c) => c.refuerzo).length} refuerzo(s)` : ""} · {+v.tasa > 0 ? `${v.tasa}% anual` : "cuota fija"}{(v.refinanciaciones || []).length ? " · refinanciada" : ""}</span>
             </div>
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 10, padding: 12 }}>
@@ -1975,7 +1975,7 @@ function contratoPDF(cli, venta, veh, cfg) {
   <h1>CONTRATO DE COMPRAVENTA DE VEHÍCULO CON FINANCIACIÓN</h1><div class="sub">${emp.ciudad || "Ciudad del Este"}, ${fecha}</div>
   <p>Entre <b>${emp.nombre || "LA VENDEDORA"}</b> (“LA VENDEDORA”), con domicilio en ${emp.dir || "—"}, y el/la Sr./Sra. <b>${cli.nombre}</b>, C.I./RUC N° <b>${cli.ci || "—"}</b>, domiciliado/a en ${cli.direccion || "—"} ${cli.ciudad || ""} (“EL COMPRADOR”)${venta.garante ? `, y el/la Sr./Sra. <b>${venta.garante.nombre}</b>, C.I./RUC N° <b>${venta.garante.ci || "—"}</b> (“EL GARANTE”)` : ""}, se conviene:</p>
   <h2>PRIMERA — Objeto</h2><table><tr><th>Marca</th><td>${veh.marca || "—"}</td><th>Modelo</th><td>${veh.modelo || "—"}</td></tr><tr><th>Año</th><td>${veh.anio || "—"}</td><th>Color</th><td>${veh.color || "—"}</td></tr><tr><th>Chapa</th><td>${veh.chapa || "—"}</td><th>Chasis/VIN</th><td>${veh.vin || "—"}</td></tr></table>
-  <h2>SEGUNDA — Precio y forma de pago</h2><p>Precio total: <b>${mon(venta.precio)}</b>. Forma de pago:</p><ul><li>Entrega inicial: <b>${mon(venta.entrega)}</b></li>${venta.permuta ? `<li>Recibe en permuta: <b>${venta.permuta.desc}</b> valuado en <b>Gs ${nf.format(Math.round(venta.permuta.valorGs))}</b>.</li>` : ""}<li>Saldo financiado: <b>${mon(venta.capital)}</b> en <b>${cuotasV.length} cuotas</b> mensuales de <b>${mon(venta.cuota)}</b>${refsV.length ? ` y <b>${refsV.length} refuerzo${refsV.length > 1 ? "s" : ""}</b> (${refsV.map((c) => `${mon(c.monto)} el ${c.venc}`).join("; ")})` : ""}${venta.cuotaManual ? "" : `, interés anual ${venta.tasa}%`}.</li><li>Total financiado: <b>${mon(totalFin)}</b>.</li></ul>
+  <h2>SEGUNDA — Precio y forma de pago</h2><p>Precio total: <b>${mon(venta.precio)}</b>. Forma de pago:</p><ul><li>Entrega inicial: <b>${mon(venta.entrega)}</b></li>${venta.permuta ? `<li>Recibe en permuta: <b>${venta.permuta.desc}</b> valuado en <b>Gs ${nf.format(Math.round(venta.permuta.valorGs))}</b>.</li>` : ""}<li>Saldo financiado: <b>${mon(venta.capital)}</b> en <b>${cuotasV.length} cuotas</b> mensuales de <b>${mon(venta.cuota)}</b>${refsV.length ? ` y <b>${refsV.length} refuerzo${refsV.length > 1 ? "s" : ""}</b> (${refsV.map((c) => `${mon(c.monto)} el ${c.venc}`).join("; ")})` : ""}${+venta.tasa > 0 ? `, interés anual ${venta.tasa}%` : ""}.</li><li>Total financiado: <b>${mon(totalFin)}</b>.</li></ul>
   <h2>TERCERA — Plan de cuotas</h2><table><thead><tr><th>N°</th><th>Vencimiento</th><th style="text-align:right">Importe</th></tr></thead><tbody>${filas}</tbody></table>
   <h2>CUARTA — Mora</h2><p>El atraso genera interés moratorio del <b>${cfg.tasaMora}% mensual</b> por día de atraso, sin perjuicio de acciones legales.</p>
   <h2>QUINTA — Reserva de dominio</h2><p>LA VENDEDORA conserva la titularidad y/o prenda hasta la cancelación total del saldo.</p>
@@ -2520,10 +2520,10 @@ function RefinanciarModal({ venta, cfg, onClose, onConfirm }) {
   const mora = pend.filter((c) => c.venc < today()).reduce((a, c) => a + calcMora(c, cfg.tasaMora).monto, 0);
   const vencidas = pend.filter((c) => c.venc < today()).length;
   const saldo = capital + mora;
-  const [d, setD] = useState({ entrega: "", nCuotas: 6, tasa: venta.tasa || 0, fecha: today() });
+  const [d, setD] = useState({ entrega: "", nCuotas: 6, cuotaManual: "", fecha: today() });
   const set = (k, v) => setD((s) => ({ ...s, [k]: v }));
   const entrega = +d.entrega || 0;
-  const prev = generarPlan(saldo, entrega, +d.nCuotas || 1, +d.tasa, d.fecha);
+  const prev = generarPlan(saldo, entrega, +d.nCuotas || 1, 0, d.fecha, null, +d.cuotaManual);
   return (
     <Modal onClose={onClose} w={460}>
       <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 12 }}><b>Refinanciar cuotas pendientes</b><Btn small kind="ghost" onClick={onClose}>✕</Btn></div>
@@ -2535,16 +2535,18 @@ function RefinanciarModal({ venta, cfg, onClose, onConfirm }) {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 10 }}>
         <Field label={`Abono ahora (${m}, opcional)`}><input type="number" style={inp} value={d.entrega} onChange={(e) => set("entrega", e.target.value)} /></Field>
         <Field label="N° de nuevas cuotas"><input type="number" style={inp} value={d.nCuotas} onChange={(e) => set("nCuotas", e.target.value)} /></Field>
-        <Field label="Interés anual %"><input type="number" style={inp} value={d.tasa} onChange={(e) => set("tasa", e.target.value)} /></Field>
+        <Field label={`Monto de cuota (${m === "USD" ? "US$" : "Gs"})`}><input type="number" min="0" style={inp} value={d.cuotaManual} placeholder={`Sin recargo: ${Math.round(generarPlan(saldo, entrega, +d.nCuotas || 1, 0, d.fecha).cuota)}`} onChange={(e) => set("cuotaManual", e.target.value)} /></Field>
         <Field label="Fecha 1ª cuota"><input type="date" style={inp} value={d.fecha} onChange={(e) => set("fecha", e.target.value)} /></Field>
       </div>
       <div style={{ ...box, background: C.panel2, padding: 12, marginTop: 12, display: "flex", gap: 20, flexWrap: "wrap" }}>
         <span style={{ color: C.dim }}>A financiar: <b style={{ color: C.txt }}>{money(prev.capital, m)}</b></span>
         <span style={{ color: C.dim }}>Nueva cuota: <b style={{ color: C.ok }}>{money(prev.cuota, m)}</b></span>
         <span style={{ color: C.dim }}>Total nuevo: <b style={{ color: C.txt }}>{money(prev.cuota * (+d.nCuotas || 0) + entrega, m)}</b></span>
+        {prev.cuota * (+d.nCuotas || 0) - prev.capital > 0 && <span style={{ color: C.dim }}>Recargo: <b style={{ color: C.warn }}>{money(prev.cuota * (+d.nCuotas || 0) - prev.capital, m)}</b></span>}
+        {prev.noCubre && <span style={{ color: C.bad, fontWeight: 600 }}>Las cuotas no cubren el saldo</span>}
       </div>
       <div style={{ fontSize: 12, color: C.dim, marginTop: 8 }}>Las cuotas pendientes se reemplazan por el nuevo plan. Las ya pagadas se conservan. Si cargás un abono, entra a Caja.</div>
-      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}><Btn kind="ghost" onClick={onClose}>Cancelar</Btn><Btn kind="acc" onClick={() => (+d.nCuotas || 0) >= 1 ? onConfirm(d) : alert("Ingresá al menos 1 cuota")}>Confirmar refinanciación</Btn></div>
+      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}><Btn kind="ghost" onClick={onClose}>Cancelar</Btn><Btn kind="acc" onClick={() => (+d.nCuotas || 0) < 1 ? alert("Ingresá al menos 1 cuota") : prev.noCubre ? alert("Las cuotas no cubren el saldo a refinanciar. Subí el monto de la cuota o la cantidad de cuotas.") : onConfirm(d)}>Confirmar refinanciación</Btn></div>
     </Modal>
   );
 }
@@ -2565,7 +2567,6 @@ function refinPDF(cli, veh, r, cfg) {
   <tr><th>Abono en este acto</th><td>${mon(r.entrega)}</td></tr>
   <tr><th>Nuevo capital a financiar</th><td>${mon(r.base)}</td></tr>
   <tr><th>Cantidad de cuotas</th><td>${r.nCuotas}</td></tr>
-  <tr><th>Interés anual</th><td>${r.tasa}%</td></tr>
   <tr><th>Nueva cuota mensual</th><td><b>${mon(r.cuota)}</b></td></tr>
   <tr><th>Total a pagar (nuevo plan)</th><td>${mon(r.cuota * r.nCuotas + r.entrega)}</td></tr>
   </table>
@@ -2662,9 +2663,9 @@ function actaEntregaPDF(cli, venta, veh, cfg) {
 
 // ============================================================ COTIZADOR RÁPIDO
 function CotizadorCard({ cfg }) {
-  const [d, setD] = useState({ precio: "", entrega: "", nCuotas: 12, tasa: 0, moneda: cfg.moneda });
+  const [d, setD] = useState({ precio: "", entrega: "", nCuotas: 12, cuotaManual: "", moneda: cfg.moneda });
   const set = (k, v) => setD((s) => ({ ...s, [k]: v }));
-  const r = +d.precio ? generarPlan(+d.precio, +d.entrega || 0, +d.nCuotas || 1, +d.tasa, today()) : null;
+  const r = +d.precio ? generarPlan(+d.precio, +d.entrega || 0, +d.nCuotas || 1, 0, today(), null, +d.cuotaManual) : null;
   return (
     <div style={{ ...box, padding: 16 }}>
       <b>Cotizador rápido de cuotas</b>
@@ -2674,12 +2675,14 @@ function CotizadorCard({ cfg }) {
         <Field label="Precio"><input type="number" style={inp} value={d.precio} onChange={(e) => set("precio", e.target.value)} /></Field>
         <Field label="Entrega"><input type="number" style={inp} value={d.entrega} onChange={(e) => set("entrega", e.target.value)} /></Field>
         <Field label="Cuotas"><input type="number" style={inp} value={d.nCuotas} onChange={(e) => set("nCuotas", e.target.value)} /></Field>
-        <Field label="Interés anual %"><input type="number" style={inp} value={d.tasa} onChange={(e) => set("tasa", e.target.value)} /></Field>
+        <Field label="Monto de cuota"><input type="number" min="0" style={inp} value={d.cuotaManual} placeholder="Opcional" onChange={(e) => set("cuotaManual", e.target.value)} /></Field>
       </div>
       {r && <div style={{ ...box, background: C.panel2, padding: 12, marginTop: 12, display: "flex", gap: 24, flexWrap: "wrap" }}>
         <span style={{ color: C.dim }}>A financiar: <b style={{ color: C.txt }}>{money(r.capital, d.moneda)}</b></span>
         <span style={{ color: C.dim }}>Cuota mensual: <b style={{ color: C.ok, fontSize: 16 }}>{money(r.cuota, d.moneda)}</b></span>
         <span style={{ color: C.dim }}>Total a pagar: <b style={{ color: C.txt }}>{money(r.cuota * (+d.nCuotas || 0) + (+d.entrega || 0), d.moneda)}</b></span>
+        {r.cuota * (+d.nCuotas || 0) - r.capital > 0 && <span style={{ color: C.dim }}>Recargo: <b style={{ color: C.warn }}>{money(r.cuota * (+d.nCuotas || 0) - r.capital, d.moneda)}</b></span>}
+        {r.noCubre && <span style={{ color: C.bad, fontWeight: 600 }}>No cubre el saldo</span>}
       </div>}
     </div>
   );
